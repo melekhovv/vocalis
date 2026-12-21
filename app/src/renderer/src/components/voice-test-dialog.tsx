@@ -14,6 +14,7 @@ export function VoiceTestDialog({ open, onOpenChange }: { open: boolean; onOpenC
   const { status, activeVoice } = useStore()
   const e = status!.engine
   const running = e.state === 'running' || e.state === 'loading'
+  const localFx = e.params.bypass || (!!e.params.mic_effect && e.params.mic_effect !== 'off')
   const baseReady = status!.baseAssets.ready
   const [busy, setBusy] = useState<'record' | 'reconvert' | null>(null)
   const [countdown, setCountdown] = useState(0)
@@ -99,9 +100,9 @@ export function VoiceTestDialog({ open, onOpenChange }: { open: boolean; onOpenC
 
   const blockedReason = running
     ? 'Остановите живое преобразование на главном экране, чтобы записать тестовую фразу.'
-    : !activeVoice
+    : !localFx && !activeVoice
       ? 'Сначала выберите голос.'
-      : !baseReady
+      : !localFx && !baseReady
         ? 'Сначала загрузите базовые нейросети.'
         : e.devices.input === null
           ? 'Выберите микрофон в настройках аудиоустройств.'
@@ -120,7 +121,7 @@ export function VoiceTestDialog({ open, onOpenChange }: { open: boolean; onOpenC
         </DialogHeader>
 
         <div className="space-y-4">
-          {activeVoice && (
+          {!localFx && activeVoice && (
             <div className="rounded-lg border bg-muted/30 px-3.5 py-2.5 text-xs">
               <div className="font-medium text-foreground">Модель: {activeVoice.nameRu}</div>
               <div className="mt-1 text-muted-foreground">
@@ -153,7 +154,7 @@ export function VoiceTestDialog({ open, onOpenChange }: { open: boolean; onOpenC
               {result ? 'Записать заново (4 с)' : 'Записать фразу (4 с)'}
             </Button>
             {result && (
-              <Button variant="outline" disabled={!!blockedReason || busy !== null} onClick={reconvert} title="Применить текущие ползунки (тональность, index, F0) к уже записанной фразе">
+              <Button variant="outline" disabled={!!blockedReason || busy !== null} onClick={reconvert} title="Применить текущий эффект или настройки модели к уже записанной фразе">
                 {busy === 'reconvert' ? <Loader2 className="animate-spin" /> : <RefreshCw />}
                 Пересчитать с новыми параметрами
               </Button>

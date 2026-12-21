@@ -49,7 +49,10 @@ export interface Voice {
   }
 }
 
+export type MicEffect = "off" | "demon" | "gramophone" | "high" | "robot" | "radio"
+
 export interface EngineParams {
+  mic_effect: MicEffect
   clarity_mode: boolean
   pitch: number
   index_rate: number
@@ -92,6 +95,7 @@ export interface EngineStatus {
   error: string | null
   voiceId: string | null
   preset: Preset
+  dspOnly?: boolean
   params: EngineParams
   devices: { input: number | null; output: number | null; monitor: number | null }
   compute: 'auto' | 'cpu'

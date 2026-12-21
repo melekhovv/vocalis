@@ -21,6 +21,8 @@ import numpy as np
 import sounddevice as sd
 from scipy.signal import butter, sosfilt, sosfilt_zi
 
+from .mic_fx import EFFECTS, MicFX
+
 SR = 48000
 JITTER_S = 0.05  # output jitter buffer
 
@@ -32,6 +34,7 @@ PRESETS = {
 }
 
 DEFAULT_PARAMS = {
+    "mic_effect": "off",
     "clarity_mode": False,    # optional speech-first settings; preserve existing timbre by default
     "pitch": 0,               # semitones (f0_up_key)
     "index_rate": 0.5,
@@ -284,6 +287,8 @@ class AudioEngine:
                     raise ValueError(f"{key}: ожидается целое число")
                 if key in limits and not limits[key][0] <= value <= limits[key][1]:
                     raise ValueError(f"{key}: значение вне диапазона")
+            if key == "mic_effect" and value not in EFFECTS:
+                raise ValueError("Неизвестный эффект микрофона")
             if key == "f0_method" and value not in ("rmvpe", "fcpe", "crepe"):
                 raise ValueError("Неподдерживаемый метод F0")
     def update_params(self, changes: dict):
@@ -399,18 +404,20 @@ class AudioEngine:
             raise RuntimeError("Предыдущая обработка ещё завершается. Повторите запуск через несколько секунд.")
         if self.state in ("running", "loading"):
             return
-        if not self.voice_id:
+        dsp_only = self.params["mic_effect"] != "off" or self.params["bypass"]
+        if not dsp_only and not self.voice_id:
             raise RuntimeError("Сначала выберите голос")
         if self.devices["input"] is None or self.devices["output"] is None:
             raise RuntimeError("Выберите микрофон и устройство вывода")
-        self.models.voice_paths(self.voice_id)
-        if not self.models.base_assets_status()["ready"]:
-            raise RuntimeError("Базовые модели (ContentVec, RMVPE) ещё не загружены")
+        if not dsp_only:
+            self.models.voice_paths(self.voice_id)
+            if not self.models.base_assets_status()["ready"]:
+                raise RuntimeError("Базовые модели (ContentVec, RMVPE) ещё не загружены")
         self.state = "loading"
         self.error = None
         self.stop_evt.clear()
         self.on_state()
-        self.worker = threading.Thread(target=self._run, daemon=True, name="vc-worker")
+        self.worker = threading.Thread(target=self._run, args=(dsp_only,), daemon=True, name="vc-worker")
         self.worker.start()
 
     def stop(self):
@@ -579,6 +586,8 @@ class AudioEngine:
         self.on_state()
 
     def _release_vc(self):
+        if self.vc is None:
+            return
         self.vc = None
         try:
             import gc
@@ -603,18 +612,18 @@ class AudioEngine:
             _apply_config(self.vc, cfg)
         self.on_state()
 
-    def _run(self):
+    def _run(self, dsp_only=False):
         try:
-            self._process()
+            self._process(dsp_only)
         finally:
             if self.stop_evt.is_set():
                 self._close_streams()
                 self._release_vc()
 
-    def _process(self):
+    def _process(self, dsp_only=False):
         try:
-            self.vc = self._build_vc()
-            self.device_name = str(self.vc.device)
+            self.vc = None if dsp_only else self._build_vc()
+            self.device_name = "DSP / CPU" if self.vc is None else str(self.vc.device)
             self.stats["device"] = self.device_name
         except Exception as e:
             self.vc = None
@@ -631,6 +640,7 @@ class AudioEngine:
             return
         self.state = "running"
         self.on_state()
+        fx = None
         infer_hist = deque(maxlen=50)
         block_s = PRESETS[self.preset]["block_frame"] / SR
 
@@ -650,11 +660,19 @@ class AudioEngine:
                 held = (not p["ptt"]) or _key_down(p["ptt_vk"])
                 gated = in_db < p["noise_gate_db"]
                 t0 = time.perf_counter()
+                mode = "off" if p["bypass"] else p["mic_effect"]
                 if not held:
+                    fx = None
                     y = np.zeros_like(x)
-                elif p["bypass"]:
+                elif mode != "off":
+                    if fx is None or fx.mode != mode:
+                        fx = MicFX(SR, mode)
+                    y = fx.process(np.zeros_like(x) if gated else x)
+                elif p["bypass"] or dsp_only:
+                    fx = None
                     y = np.zeros_like(x) if gated else x
                 else:
+                    fx = None
                     y, _vol, _perf = self.vc.on_request(
                         x,
                         f0_up_key=p["pitch"],
@@ -697,6 +715,7 @@ class AudioEngine:
             "params": self.params,
             "devices": self.devices,
             "compute": self.compute,
+            "dspOnly": self.state == "running" and self.vc is None,
             "stats": self.stats,
             "hasCustomProfile": bool(self.voice_id and self.voice_id in self.voice_profiles),
         }
@@ -705,6 +724,11 @@ class AudioEngine:
 # --------------------------------------------------------------------- offline preview
 def convert_clip(models, voice_id, audio: np.ndarray, params: dict, preset="quality", compute="auto"):
     """Full-utterance inference: previews have no real-time latency budget."""
+    mode = params.get("mic_effect", "off")
+    if params.get("bypass"):
+        return np.asarray(audio, dtype=np.float32)
+    if mode != "off":
+        return MicFX(SR, mode).process(audio)
     import tempfile
     import soundfile as sf
     import soxr
