@@ -393,13 +393,15 @@ async def preview_record_test(body: dict | None = None):
     async with _preview_lock:
         if engine.state in ("running", "loading"):
             raise HTTPException(400, "Остановите живое преобразование для теста записи")
-        if not engine.voice_id:
+        local_only = engine.params.get("mic_effect", "off") != "off" or engine.params.get("bypass")
+        if not local_only and not engine.voice_id:
             raise HTTPException(400, "Сначала выберите голос")
         if engine.devices.get("input") is None:
             raise HTTPException(400, "Микрофон не выбран")
-        if not models.base_assets_status()["ready"]:
+        if not local_only and not models.base_assets_status()["ready"]:
             raise HTTPException(400, "Базовые модели ещё не загружены")
-        models.voice_paths(engine.voice_id)
+        if not local_only:
+            models.voice_paths(engine.voice_id)
         clip = await asyncio.to_thread(audio_mod.record, int(engine.devices["input"]), seconds)
         clip = clip * float(engine.params.get("input_gain", 1.0))
         if engine.params.get("noise_filter"):
@@ -431,11 +433,13 @@ async def preview_reconvert():
     async with _preview_lock:
         if engine.state in ("running", "loading"):
             raise HTTPException(400, "Остановите живое преобразование для теста записи")
-        if not engine.voice_id:
+        local_only = engine.params.get("mic_effect", "off") != "off" or engine.params.get("bypass")
+        if not local_only and not engine.voice_id:
             raise HTTPException(400, "Сначала выберите голос")
-        if not models.base_assets_status()["ready"]:
+        if not local_only and not models.base_assets_status()["ready"]:
             raise HTTPException(400, "Базовые модели ещё не загружены")
-        models.voice_paths(engine.voice_id)
+        if not local_only:
+            models.voice_paths(engine.voice_id)
         clip, sr = sf.read(raw_path, dtype="float32")
         if clip.ndim > 1:
             clip = clip.mean(axis=1)

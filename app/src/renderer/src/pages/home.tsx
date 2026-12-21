@@ -13,15 +13,19 @@ import { ParamSlider, ParamSwitch, setParam } from '@/components/param-controls'
 import { useStore } from '@/lib/store'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { CATEGORY_LABELS, type DeviceList, type Preset } from '@/lib/types'
+import { CATEGORY_LABELS, type DeviceList, type MicEffect, type Preset } from '@/lib/types'
 import type { Page } from '@/App'
 
 export const PRESET_LABELS: Record<Preset, string> = { performance: 'Скорость', balanced: 'Баланс', quality: 'Качество' }
+
+const MIC_EFFECTS: Record<MicEffect, string> = { off: "Без эффекта", demon: "Демон", gramophone: "Граммофон", high: "Высокий голос", robot: "Робот", radio: "Рация" }
 
 export function HomePage({ go }: { go: (p: Page, tab?: string) => void }) {
   const { status, activeVoice, levels, toggleEngine, voices } = useStore()
   const [testOpen, setTestOpen] = useState(false)
   const e = status!.engine
+  const effect = e.params.mic_effect ?? "off"
+  const local = effect !== "off" || e.params.bypass || e.dspOnly
   const running = e.state === 'running'
   const loading = e.state === 'loading'
   const accent = activeVoice?.accent ?? '#8b5cf6'
@@ -36,7 +40,13 @@ export function HomePage({ go }: { go: (p: Page, tab?: string) => void }) {
             className="pointer-events-none absolute top-1/3 left-1/2 size-[520px] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-40 blur-3xl transition-colors duration-700"
             style={{ background: `radial-gradient(circle, ${running ? accent : '#ffffff'}${running ? '40' : '08'}, transparent 65%)` }}
           />
-          {activeVoice ? (
+          {local ? (
+            <div className="text-center">
+              <div className="mx-auto flex size-44 items-center justify-center rounded-2xl border bg-card"><Mic className="size-12 text-primary" /></div>
+              <h1 className="mt-6 text-3xl font-semibold">{e.params.bypass || effect === "off" ? "Обычный голос" : MIC_EFFECTS[effect]}</h1>
+              <p className="mt-2 text-sm text-muted-foreground">Твой микрофон, без модели персонажа</p>
+            </div>
+          ) : activeVoice ? (
             <>
               <VoiceAvatar voice={activeVoice} ring={running} className="size-44 rounded-2xl transition-shadow duration-500" />
               <div className="mt-6 w-full min-w-0 text-center">
@@ -64,7 +74,7 @@ export function HomePage({ go }: { go: (p: Page, tab?: string) => void }) {
 
           <button
             onClick={toggleEngine}
-            disabled={!activeVoice}
+            disabled={!activeVoice && !local && !running && !loading}
             className={cn(
               'group relative mt-8 flex size-20 shrink-0 items-center justify-center rounded-full border transition-all duration-300 disabled:opacity-40',
               running ? 'border-transparent text-background' : 'border-border bg-card text-foreground hover:border-foreground/30',
@@ -77,7 +87,7 @@ export function HomePage({ go }: { go: (p: Page, tab?: string) => void }) {
           <div className="mt-3 min-h-5 w-full text-center text-sm">
             <StateLine />
           </div>
-          {activeVoice && (
+          {(activeVoice || local) && (
             <Button variant="outline" size="sm" className="mt-3" onClick={() => setTestOpen(true)}>
               <ArrowLeftRight className="size-3.5" /> Тест записи (До / После)
             </Button>
@@ -122,7 +132,7 @@ function StateLine() {
     )
   if (e.state === 'loading') return <span className="text-warn">Загрузка модели и прогрев {e.compute === 'cpu' ? 'CPU' : 'устройства вычислений (автовыбор)'}…</span>
   if (e.state !== 'running') return <span className="text-muted-foreground">Преобразование выключено</span>
-  if (e.params.bypass) return <span className="text-warn">Bypass — звучит ваш оригинальный голос</span>
+  if (e.params.bypass || (e.dspOnly && (!e.params.mic_effect || e.params.mic_effect === "off"))) return <span className="text-warn">Звучит ваш обычный голос</span>
   if (e.params.ptt && !e.stats.pttHeld) return <span className="text-muted-foreground">Push-to-Talk: удерживайте клавишу, чтобы говорить</span>
   return <span className="text-live">● В эфире — голос преобразуется</span>
 }
@@ -136,6 +146,13 @@ function QuickSettings() {
       <div className="flex items-center gap-2 text-sm font-medium">
         <Wand2 className="size-4 text-muted-foreground" /> Преобразование
       </div>
+      <label className="block space-y-2 text-sm">
+        <span className="font-medium">Эффект микрофона</span>
+        <select className="w-full rounded-md border bg-background px-2 py-2" value={p.mic_effect ?? "off"} onChange={(v) => setParam({ mic_effect: v.target.value as MicEffect, ...(v.target.value !== "off" ? { bypass: false } : {}) })}>
+          {(Object.keys(MIC_EFFECTS) as MicEffect[]).map((k) => <option key={k} value={k}>{MIC_EFFECTS[k]}</option>)}
+        </select>
+        <span className="block text-xs text-muted-foreground">Не нужна модель персонажа. Чтобы вернуться к модели после запуска с эффектом, выключите эффект и перезапустите обработку.</span>
+      </label>
       <ToggleGroup
         type="single"
         variant="outline"
