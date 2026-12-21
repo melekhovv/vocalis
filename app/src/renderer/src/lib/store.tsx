@@ -130,10 +130,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try {
       if (st === 'running' || st === 'loading') await api.stop()
       else {
-        if (!status?.baseAssets.ready) {
+        if (status && !status.engine.params.bypass && (!status.engine.params.mic_effect || status.engine.params.mic_effect === "off") && !status.baseAssets.ready) {
           toast.warning('Сначала загрузите базовые нейросети', { description: 'Нажмите «Загрузить» в верхней панели.' })
           return
         }
+        if (!status) return
         const devices = await api.devices()
         const output = devices.outputs.find(d => d.id === status.engine.devices.output)
         if (!output?.isVirtualCable) toast.warning('Для Discord и игр нужен виртуальный кабель', {

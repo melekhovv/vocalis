@@ -67,7 +67,7 @@ export interface RecordTestResult {
   rawUrl: string
   convertedUrl: string
   seconds: number
-  voiceId: string
+  voiceId: string | null
 }
 
 export interface SystemInfo {
